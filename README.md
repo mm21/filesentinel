@@ -37,7 +37,7 @@ Intentional changes are just as important as unintentional ones: adding, deletin
 First, install from PyPI:
 
 ```bash
-pip install trilium-alchemy
+pip install filesentinel
 ```
 
 No system-level dependencies are required for the core functionality. FileSentinel just needs the `par2` binary on `PATH` for redundancy and repair, and `ddrescue` if you want to rip disks:
