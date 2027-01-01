@@ -41,3 +41,21 @@ def test_repair_reports_deletes_as_unrepairable(archive_root: Path):
     report = a2.repair(changes)
     assert not report.ok
     assert "a.txt" in report.unrepairable
+
+
+def test_repair_without_par2_leaves_files_alone(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan())
+
+    (archive_root / "a.txt").write_bytes(b"corrupted\n")
+    (archive_root / "b.txt").rename(archive_root / "moved.txt")
+    (archive_root / "new.txt").write_bytes(b"new\n")
+
+    a = Archive(archive_root)
+    report = a.repair(a.scan())
+    assert not report.ok
+    assert report.repaired == []
+    assert report.unrepairable == ["a.txt"]
+    assert report.extraneous == ["new.txt"]
+    assert (archive_root / "a.txt").read_bytes() == b"corrupted\n"
+    assert (archive_root / "new.txt").exists()
