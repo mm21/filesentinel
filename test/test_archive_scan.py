@@ -151,3 +151,36 @@ def test_fast_mode_uses_size_mtime(archive_root: Path):
     # full mode rehashes -> sees content unchanged
     full_changes = a2.scan(fast=False)
     assert full_changes == []
+
+
+@needs_par2
+def test_apply_par2_shares_set_between_identical_files(archive_root: Path):
+    content = (archive_root / "a.txt").read_bytes()
+    (archive_root / "copy1.txt").write_bytes(content)
+
+    # two identical files added at once
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert len(a.manifest.entries) == 4
+    assert len(a.manifest.par2_sets) == 3
+
+    # another one added once the set exists
+    (archive_root / "copy2.txt").write_bytes(content)
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert len(a.manifest.par2_sets) == 3
+    assert Archive(archive_root).verify() is True
+
+    # the set is kept until the last file using it is gone
+    digest = a.manifest.entries["a.txt"].digest
+    (archive_root / "a.txt").unlink()
+    (archive_root / "copy1.txt").unlink()
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert a.manifest.map_digest(digest).exists()
+
+    (archive_root / "copy2.txt").unlink()
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert not a.manifest.map_digest(digest).exists()
+    assert digest not in Archive(archive_root).manifest.par2_sets

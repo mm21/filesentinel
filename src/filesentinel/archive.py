@@ -261,17 +261,18 @@ class Archive:
                     case "add" | "edit":
                         assert ch.new is not None
                         par2_dir = self.__manifest.map_digest(ch.new.digest)
-                        assert not par2_dir.exists()
-                        name = ch.new.rel_path.as_posix().ljust(max_len)
-                        progress.update(task, description=f"par2 create {name}")
-                        _logger.debug("par2 create %s", ch.new.rel_path)
-                        par2_create(
-                            ch.new.path,
-                            par2_dir,
-                            recovery_pct=self.__config.recovery_pct,
-                        )
-                        progress.advance(task, ch.new.size)
-                        self.__record_par2_set(ch.new.digest)
+                        # identical files share a par2 set, so it may already exist
+                        if not par2_dir.exists():
+                            name = ch.new.rel_path.as_posix().ljust(max_len)
+                            progress.update(task, description=f"par2 create {name}")
+                            _logger.debug("par2 create %s", ch.new.rel_path)
+                            par2_create(
+                                ch.new.path,
+                                par2_dir,
+                                recovery_pct=self.__config.recovery_pct,
+                            )
+                            progress.advance(task, ch.new.size)
+                            self.__record_par2_set(ch.new.digest)
                     case "delete":
                         pass
                     case "move":
