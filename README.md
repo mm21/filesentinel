@@ -1,28 +1,33 @@
 # FileSentinel
 
+<!-- pyprojkit-description-start -->
 Integrity monitoring and repair toolkit for long-term file archives
+<!-- pyprojkit-description-end -->
 
+<!-- pyprojkit-badges-start -->
 [![Python versions](https://img.shields.io/pypi/pyversions/filesentinel.svg)](https://pypi.org/project/filesentinel)
 [![PyPI](https://img.shields.io/pypi/v/filesentinel?color=%2334D058&label=pypi%20package)](https://pypi.org/project/filesentinel)
-[![Tests](./badges/tests.svg?dummy=8484744)]()
 [![Coverage](./badges/cov.svg?dummy=8484744)]()
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Preflight](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-preflight.yml/badge.svg?branch=main)](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-preflight.yml)
+[![Release](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-release.yml/badge.svg)](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-release.yml) <!-- pyprojkit-badges-end -->
 
-- [FileSentinel](#filesentinel)
-  - [Motivation](#motivation)
-  - [Getting started](#getting-started)
-  - [Concepts](#concepts)
-    - [Archive layout](#archive-layout)
-    - [Change types](#change-types)
-  - [CLI](#cli)
-    - [`list`](#list)
-    - [`scan`](#scan)
-    - [`repair`](#repair)
-    - [`rip`](#rip)
-  - [Redundancy data](#redundancy-data)
-  - [Manifest integrity](#manifest-integrity)
-  - [Configuration](#configuration)
-  - [Python API](#python-api)
+<!-- pyprojkit-toc-start -->
+- [Motivation](#motivation)
+- [Getting started](#getting-started)
+- [Concepts](#concepts)
+  - [Archive layout](#archive-layout)
+  - [Change types](#change-types)
+- [CLI](#cli)
+  - [`list`](#list)
+  - [`scan`](#scan)
+  - [`repair`](#repair)
+  - [`rip`](#rip)
+- [Redundancy data](#redundancy-data)
+- [Manifest integrity](#manifest-integrity)
+- [Configuration](#configuration)
+- [Python API](#python-api)
+<!-- pyprojkit-toc-end -->
 
 ## Motivation
 
@@ -196,24 +201,45 @@ ignore_globs:
 
 The CLI is a thin layer over the `Archive` class, which is usable directly:
 
+<!-- pyprojkit-example-start test="test/test_examples.py::test_python_api" show="code" -->
 ```python
 from pathlib import Path
+
 from filesentinel import Archive
 
-archive = Archive(Path("/path/to/archive"))
+archive = Archive(Path("archive"))
 
 # report differences from the manifest
 changes = archive.scan()
 for change in changes:
-    print(change.change_type, change.new or change.old)
+    if change.new:
+        print(change.change_type, change.new.rel_path)
+    elif change.old:
+        print(change.change_type, change.old.path)
 
 # commit them, maintaining par2 data
 archive.apply(changes, par2=True)
 archive.manifest.update_index_sha()
 
+# simulate corruption
+photo = Path("archive/photo.jpg")
+photo.write_bytes(photo.read_bytes().replace(b"photo", b"ph0to", 1))
+
 # repair corrupted files
 report = archive.repair(archive.scan())
 assert report.ok
+print("repaired:", report.repaired)
 ```
+<!-- pyprojkit-example-end -->
+
+Output:
+
+<!-- pyprojkit-example-start test="test/test_examples.py::test_python_api" show="stdout" -->
+```text
+add docs/report.pdf
+add photo.jpg
+repaired: ['photo.jpg']
+```
+<!-- pyprojkit-example-end -->
 
 `Archive.verify()` is a convenience for the common case: it returns `True` only if a full scan of both files and par2 data comes back clean.
