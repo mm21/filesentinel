@@ -1,10 +1,14 @@
+from dataclasses import replace
+
 from pyprojkit import (
+    DocsWorkflowConfig,
     GitHubConfig,
     PreflightWorkflowConfig,
     ProjectConfig,
     PythonVersions,
     ReleaseWorkflowConfig,
     RequiresPython,
+    SphinxConfig,
     create_recommended_tools,
 )
 
@@ -58,7 +62,10 @@ config = ProjectConfig(
     description="Integrity monitoring and repair toolkit for long-term file archives",
     requires_python=RequiresPython((3, 12)),
     pinned_python=PythonVersions(3, (12, 14)),
-    tools=create_recommended_tools(),
+    tools=replace(
+        create_recommended_tools(),
+        sphinx=SphinxConfig.create_recommended(),
+    ),
     typed=True,
     python_version_file=True,
     uv_build_backend=True,
@@ -71,6 +78,7 @@ config = ProjectConfig(
         release_workflow=ReleaseWorkflowConfig(
             overrides={"jobs": {"release": {"steps": RELEASE_STEPS}}},
         ),
+        docs_workflow=DocsWorkflowConfig(),
     ),
     process_readme=True,
 )

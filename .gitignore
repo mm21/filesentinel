@@ -5,3 +5,4 @@ __out__
 .venv
 build
 dist
+doc/api
