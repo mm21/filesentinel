@@ -207,7 +207,7 @@ def _format_size(n: int) -> str:
         if n_ < 1024:
             return f"{n_:.1f} {unit}" if unit != "B" else f"{int(n_)} B"
         n_ /= 1024
-    return f"{n:.1f} PiB"
+    return f"{n_:.1f} PiB"
 
 
 def _render_par2_changes(changes: list[Par2Change]) -> None:

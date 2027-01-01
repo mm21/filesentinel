@@ -1,9 +1,10 @@
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from filesentinel import Archive
-from filesentinel.cli import app
+from filesentinel.cli import _format_size, app
 
 from .conftest import needs_par2
 
@@ -180,3 +181,17 @@ def test_apply_refreshes_sidecar_after_change(archive_root: Path):
     assert new_sha is not None
     assert new_sha != old_sha
     assert new_sha == a.manifest.compute_index_sha()
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        (0, "0 B"),
+        (1023, "1023 B"),
+        (1536, "1.5 KiB"),
+        (1024**4, "1.0 TiB"),
+        (3 * 1024**5, "3.0 PiB"),
+    ],
+)
+def test_format_size(size: int, expected: str):
+    assert _format_size(size) == expected
