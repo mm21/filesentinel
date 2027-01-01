@@ -313,4 +313,4 @@ def test_run_as_module(
     with pytest.raises(SystemExit) as e:
         runpy.run_module("filesentinel.cli", run_name="__main__")
     assert e.value.code == 0
-    assert "Usage: filesentinel" in capsys.readouterr().out
+    assert "filesentinel [OPTIONS] COMMAND" in capsys.readouterr().out
