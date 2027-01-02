@@ -268,11 +268,11 @@ def test_scan_par2_detects_added_par2_file(archive_root: Path):
     ]
 
 
-def test_apply_par2_requires_manifest_entry(archive: Archive):
+def test_apply_par2_skips_digest_not_in_manifest(archive: Archive):
     archive.apply(archive.scan())
     change = Par2Change("delete", content_digest="0" * 64, name="redundancy.par2")
-    with pytest.raises(RuntimeError, match="no manifest entry"):
-        archive.apply_par2([change])
+    archive.apply_par2([change])
+    assert archive.manifest.par2_sets == {}
 
 
 def test_apply_par2_requires_intact_source(archive_root: Path, archive: Archive):

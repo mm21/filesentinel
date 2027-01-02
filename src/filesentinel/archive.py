@@ -353,18 +353,17 @@ class Archive:
         Rebuild par2 sets for every content digest touched by `changes`.
 
         Picks any current manifest entry with the affected content digest as the source
-        for `par2 create`. Errors if the source file is missing or its digest no longer
-        matches (in which case the user data is suspect and should go through `repair`
-        first).
+        for `par2 create`, skipping digests no longer in the manifest. Errors if the
+        source file is missing or its digest no longer matches (in which case the user
+        data is suspect and should go through `repair` first).
         """
         affected: set[str] = {ch.content_digest for ch in changes}
         digest_to_path = {fm.digest: fm.path for fm in self.__manifest.entries.values()}
         for digest in sorted(affected):
             rel = digest_to_path.get(digest)
             if rel is None:
-                raise RuntimeError(
-                    f"cannot rebuild par2 for {digest[:12]}: no manifest entry"
-                )
+                # file was edited or deleted since, so its old set isn't needed
+                continue
             src = self.__root / rel
             if not src.exists():
                 raise RuntimeError(

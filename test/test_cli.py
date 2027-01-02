@@ -314,3 +314,26 @@ def test_run_as_module(
         runpy.run_module("filesentinel.cli", run_name="__main__")
     assert e.value.code == 0
     assert "filesentinel [OPTIONS] COMMAND" in capsys.readouterr().out
+
+
+@needs_par2
+def test_scan_apply_ignores_obsolete_damaged_par2(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "--par2", "-y"])
+    m = Archive(archive_root).manifest
+    old_digests = [m.entries[p].digest for p in ("a.txt", "b.txt")]
+    for digest in old_digests:
+        (m.map_digest(digest) / "redundancy.par2").write_bytes(b"corrupted")
+
+    (archive_root / "a.txt").write_bytes(b"edited\n")
+    (archive_root / "b.txt").unlink()
+    r = runner.invoke(app, ["scan", root, "--apply", "--par2", "-y"])
+    assert r.exit_code == 0, r.output
+
+    a = Archive(archive_root)
+    assert sorted(a.manifest.par2_sets) == sorted(
+        fm.digest for fm in a.manifest.entries.values()
+    )
+    assert not any(a.manifest.map_digest(d).exists() for d in old_digests)
+    assert a.verify() is True
+    assert a.manifest.read_index_sha() == a.manifest.compute_index_sha()
