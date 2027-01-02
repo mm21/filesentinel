@@ -59,3 +59,16 @@ def test_par2_binary_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     src.write_bytes(b"data")
     with pytest.raises(RuntimeError, match="par2 binary not found"):
         par2_create(src, tmp_path / "par2", recovery_pct=10)
+
+
+@needs_par2
+def test_par2_supports_name_starting_with_dash(tmp_path: Path):
+    src = tmp_path / "-f.bin"
+    src.write_bytes(b"data" * 1000)
+    par2_dir = tmp_path / "par2"
+
+    par2_create(src, par2_dir, recovery_pct=10)
+    assert par2_verify(src, par2_dir) is True
+    src.write_bytes(b"DATA" + b"data" * 999)
+    assert par2_repair(src, par2_dir) is True
+    assert src.read_bytes() == b"data" * 1000

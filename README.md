@@ -92,7 +92,7 @@ archive/
                     └── redundancy.vol000+01.par2
 ```
 
-The `.filesentinel` folder is excluded from scans. It can also live outside the archive root entirely &mdash; pass `--manifest` to keep it on separate media, for example when the archive itself is read-only or lives on removable storage.
+The manifest folder is excluded from scans, so don't keep files of your own in it. It can also live outside the archive root entirely &mdash; pass `--manifest` to keep it on separate media, for example when the archive itself is read-only or lives on removable storage.
 
 Redundancy data is content-addressed: par2 sets live under `tree/` keyed by the digest of the file they protect, sharded 2 levels deep to keep directory sizes manageable. Identical files therefore share a single par2 set, and moving or renaming a file doesn't invalidate its redundancy data.
 
@@ -145,11 +145,11 @@ filesentinel scan /path/to/archive
 ```
 
 - `--fast`: skip hashing for files whose size and mtime both match the manifest. Much faster for large archives, but blind to corruption that preserves both &mdash; use it for routine checks, not for integrity audits.
-- `--par2`: also scan the par2 redundancy data itself for damage, and maintain it when combined with `--apply`.
+- `--par2`: also scan the par2 redundancy data itself for damage, and list files which don't have any. Maintains it when combined with `--apply`.
 - `--apply`: update the manifest to reflect the detected changes, prompting first unless `-y`/`--yes` is given.
-- `--verify`: exit with a nonzero status if anything differs, for use in cron jobs and CI.
+- `--verify`: exit with a nonzero status if anything differs, for use in cron jobs and CI. With `--par2`, also if any file which isn't empty has no redundancy data.
 
-Applying with `--par2` keeps redundancy data in sync: par2 sets are created for new content and dropped once no manifest entry references their digest.
+Applying with `--par2` keeps redundancy data in sync: par2 sets are created for new content and dropped once no manifest entry references their digest. They're also created for files already in the manifest which don't have any, e.g. when using `--par2` for the first time, unless a file no longer matches its recorded digest. Without `--apply`, these files are only listed, and `--verify` fails until the data is created using `scan --apply --par2`.
 
 ### `repair`
 

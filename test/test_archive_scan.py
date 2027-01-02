@@ -1,4 +1,5 @@
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -268,11 +269,11 @@ def test_scan_par2_detects_added_par2_file(archive_root: Path):
     ]
 
 
-def test_apply_par2_requires_manifest_entry(archive: Archive):
+def test_apply_par2_skips_digest_not_in_manifest(archive: Archive):
     archive.apply(archive.scan())
     change = Par2Change("delete", content_digest="0" * 64, name="redundancy.par2")
-    with pytest.raises(RuntimeError, match="no manifest entry"):
-        archive.apply_par2([change])
+    archive.apply_par2([change])
+    assert archive.manifest.par2_sets == {}
 
 
 def test_apply_par2_requires_intact_source(archive_root: Path, archive: Archive):
@@ -290,3 +291,84 @@ def test_apply_par2_requires_intact_source(archive_root: Path, archive: Archive)
 
     # no redundancy data was created from the bad source
     assert not archive.manifest.map_digest(digest).exists()
+
+
+@needs_par2
+def test_apply_par2_skips_empty_files(archive_root: Path):
+    (archive_root / "empty.txt").touch()
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+
+    a = Archive(archive_root)
+    assert a.manifest.entries["empty.txt"].digest not in a.manifest.par2_sets
+    assert len(a.manifest.par2_sets) == 3
+    assert a.verify() is True
+
+
+@needs_par2
+def test_missing_par2_of_moved_and_deleted_files(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan())
+    (archive_root / "a.txt").rename(archive_root / "moved.txt")
+    (archive_root / "b.txt").unlink()
+
+    a = Archive(archive_root)
+    changes = a.scan()
+    missing = a.scan_missing_par2(changes)
+    assert [fm.path for fm in missing] == ["moved.txt", "sub/c.txt"]
+
+    # files which vanish after the scan are skipped
+    (archive_root / "sub" / "c.txt").unlink()
+    a.apply(changes, par2=True)
+    report = a.create_missing_par2(missing)
+    assert report.created == ["moved.txt"]
+    assert report.skipped == ["sub/c.txt"]
+    assert list(a.manifest.par2_sets) == [a.manifest.entries["moved.txt"].digest]
+
+
+def test_scan_skips_custom_manifest_folder(archive_root: Path):
+    manifest_path = archive_root / "sub" / "meta"
+    a = Archive(archive_root, manifest_path)
+    a.apply(a.scan())
+    # only the manifest folder itself is skipped, not others of the same name
+    (archive_root / "meta").mkdir()
+    (archive_root / "meta" / "d.txt").write_bytes(b"delta\n")
+
+    a = Archive(archive_root, manifest_path)
+    assert [c.new.rel_path.as_posix() for c in a.scan() if c.new] == ["meta/d.txt"]
+    assert a.skipped_entries == []
+
+
+@needs_par2
+def test_entries_in_manifest_folder_are_kept(archive_root: Path):
+    # create a manifest listing files which are now in its own folder, as done by
+    # earlier versions, including the user's own
+    manifest_path = archive_root / "meta"
+    manifest_path.mkdir()
+    (manifest_path / "user.txt").write_bytes(b"user file\n")
+    outside = archive_root.parent / "outside"
+    a = Archive(archive_root, outside)
+    a.apply(a.scan(), par2=True)
+    user_digest = a.manifest.entries["meta/user.txt"].digest
+    shutil.copytree(outside, manifest_path, dirs_exist_ok=True)
+
+    # not reported as deleted, even if the redundancy data is damaged
+    a = Archive(archive_root, manifest_path)
+    (a.manifest.map_digest(user_digest) / "extra.par2").write_bytes(b"extra")
+    assert a.skipped_entries == ["meta/user.txt"]
+    assert a.scan() == []
+    assert a.verify() is True
+    assert a.scan_missing_par2([]) == []
+
+    # applying other changes keeps the entry, redundancy data and file
+    (archive_root / "a.txt").unlink()
+    a.apply(a.scan(), par2=True)
+    a = Archive(archive_root, manifest_path)
+    assert sorted(a.manifest.entries) == ["b.txt", "meta/user.txt", "sub/c.txt"]
+    assert user_digest in a.manifest.par2_sets
+    assert a.manifest.map_digest(user_digest).exists()
+    assert (manifest_path / "user.txt").read_bytes() == b"user file\n"
+
+    # a new file with the same content doesn't take the entry's place
+    (archive_root / "copy.txt").write_bytes(b"user file\n")
+    assert _types(a.scan()) == ["add"]
