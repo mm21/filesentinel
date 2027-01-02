@@ -238,8 +238,7 @@ class Archive:
         for ch in changes:
             if ch.change_type in ("add", "edit"):
                 assert ch.new is not None
-                par2_dir = self.__manifest.map_digest(ch.new.digest)
-                if not par2_dir.exists():
+                if ch.new.size and not self.__has_par2_files(ch.new.digest):
                     par2_creates.append(ch.new)
         total_bytes = sum(f.size for f in par2_creates)
         max_len = max((len(f.rel_path.as_posix()) for f in par2_creates), default=0)
@@ -261,8 +260,9 @@ class Archive:
                     case "add" | "edit":
                         assert ch.new is not None
                         par2_dir = self.__manifest.map_digest(ch.new.digest)
-                        # identical files share a par2 set, so it may already exist
-                        if not par2_dir.exists():
+                        # identical files share a par2 set, so it may already exist;
+                        # empty files have nothing to protect, and par2 rejects them
+                        if ch.new.size and not self.__has_par2_files(ch.new.digest):
                             name = ch.new.rel_path.as_posix().ljust(max_len)
                             progress.update(task, description=f"par2 create {name}")
                             _logger.debug("par2 create %s", ch.new.rel_path)
@@ -407,6 +407,13 @@ class Archive:
         f = File(target, self)
         self.apply([PendingChange("add", new=f)], par2=par2)
         return f
+
+    def __has_par2_files(self, content_digest: str) -> bool:
+        """
+        Whether there are any par2 files on disk for `content_digest`.
+        """
+        par2_dir = self.__manifest.map_digest(content_digest)
+        return par2_dir.exists() and bool(iter_par2_files(par2_dir))
 
     def __record_par2_set(self, content_digest: str) -> None:
         """

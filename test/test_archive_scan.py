@@ -290,3 +290,15 @@ def test_apply_par2_requires_intact_source(archive_root: Path, archive: Archive)
 
     # no redundancy data was created from the bad source
     assert not archive.manifest.map_digest(digest).exists()
+
+
+@needs_par2
+def test_apply_par2_skips_empty_files(archive_root: Path):
+    (archive_root / "empty.txt").touch()
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+
+    a = Archive(archive_root)
+    assert a.manifest.entries["empty.txt"].digest not in a.manifest.par2_sets
+    assert len(a.manifest.par2_sets) == 3
+    assert a.verify() is True
