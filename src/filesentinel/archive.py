@@ -357,6 +357,9 @@ class Archive:
         """
         Return True iff a full scan (no fast-path) yields no pending changes for either
         data files or par2 redundancy files.
+
+        Files without any redundancy data don't count, as it's optional; to check for
+        those, use `scan_missing_par2`.
         """
         return not self.scan() and not self.scan_par2()
 

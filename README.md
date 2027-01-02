@@ -145,11 +145,11 @@ filesentinel scan /path/to/archive
 ```
 
 - `--fast`: skip hashing for files whose size and mtime both match the manifest. Much faster for large archives, but blind to corruption that preserves both &mdash; use it for routine checks, not for integrity audits.
-- `--par2`: also scan the par2 redundancy data itself for damage, and maintain it when combined with `--apply`.
+- `--par2`: also scan the par2 redundancy data itself for damage, and list files which don't have any. Maintains it when combined with `--apply`.
 - `--apply`: update the manifest to reflect the detected changes, prompting first unless `-y`/`--yes` is given.
-- `--verify`: exit with a nonzero status if anything differs, for use in cron jobs and CI.
+- `--verify`: exit with a nonzero status if anything differs, for use in cron jobs and CI. With `--par2`, also if any file which isn't empty has no redundancy data.
 
-Applying with `--par2` keeps redundancy data in sync: par2 sets are created for new content and dropped once no manifest entry references their digest. They're also created for files already in the manifest which don't have any, e.g. when using `--par2` for the first time, unless a file no longer matches its recorded digest. Without `--apply`, these files are only listed, which doesn't affect `--verify`.
+Applying with `--par2` keeps redundancy data in sync: par2 sets are created for new content and dropped once no manifest entry references their digest. They're also created for files already in the manifest which don't have any, e.g. when using `--par2` for the first time, unless a file no longer matches its recorded digest. Without `--apply`, these files are only listed, and `--verify` fails until the data is created using `scan --apply --par2`.
 
 ### `repair`
 

@@ -355,10 +355,6 @@ def test_scan_par2_creates_missing_redundancy(archive_root: Path):
     assert "empty.txt" not in r.output
     assert not Archive(archive_root).manifest.tree_root.exists()
 
-    # not a difference from the manifest
-    r = runner.invoke(app, ["scan", root, "--par2", "--verify"])
-    assert r.exit_code == 0, r.output
-
     r = runner.invoke(app, ["scan", root, "--par2", "--apply", "-y"])
     assert r.exit_code == 0, r.output
     assert "par2 redundancy created for 4 file(s)" in r.output
@@ -426,3 +422,49 @@ def test_scan_mentions_entries_in_manifest_folder(archive_root: Path):
     assert "1 file(s) in the manifest folder aren't scanned" in r.output
     entries = Archive(archive_root, archive_root / "sub").manifest.entries
     assert sorted(entries) == ["a.txt", "b.txt", "sub/c.txt"]
+
+
+@needs_par2
+@pytest.mark.parametrize("fast", [False, True])
+def test_verify_par2_fails_if_redundancy_missing(archive_root: Path, fast: bool):
+    (archive_root / "empty.txt").touch()
+    verify = ["scan", str(archive_root), "--verify", *(["--fast"] if fast else [])]
+    runner.invoke(app, ["scan", str(archive_root), "--apply", "-y"])
+
+    # only checked with --par2
+    r = runner.invoke(app, verify)
+    assert r.exit_code == 0, r.output
+
+    r = runner.invoke(app, [*verify, "--par2"])
+    assert r.exit_code == 1
+    output = " ".join(r.output.split())
+    assert "verification failed: 3 file(s) have no par2 redundancy" in output
+    assert "scan --apply --par2" in output
+
+    # only selected files count
+    runner.invoke(app, ["scan", str(archive_root), "a.txt", "--apply", "--par2", "-y"])
+    r = runner.invoke(app, [*verify, "--par2", "a.txt"])
+    assert r.exit_code == 0, r.output
+    r = runner.invoke(app, [*verify, "--par2", "a.txt", "b.txt"])
+    assert r.exit_code == 1
+    assert "(with the same paths)" in " ".join(r.output.split())
+
+    # empty files don't need any
+    runner.invoke(app, ["scan", str(archive_root), "--apply", "--par2", "-y"])
+    r = runner.invoke(app, [*verify, "--par2"])
+    assert r.exit_code == 0, r.output
+
+
+@needs_par2
+def test_verify_par2_advises_resolving_differences_first(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+    (archive_root / "a.txt").write_bytes(b"corrupted\n")
+
+    # applying now would record the corrupted content
+    r = runner.invoke(app, ["scan", root, "--verify", "--par2"])
+    assert r.exit_code == 1
+    output = " ".join(r.output.split())
+    assert "2 file(s) have no par2 redundancy" in output
+    assert "resolve the differences above first" in output
+    assert "scan --apply --par2" not in output

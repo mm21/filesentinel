@@ -109,7 +109,10 @@ def scan(
     root: Path = ROOT_ARG,
     fast: bool = typer.Option(False, "--fast", help="Skip hashing if size+mtime match"),
     verify: bool = typer.Option(
-        False, "--verify", help="Exit with error code if archive differs from manifest"
+        False,
+        "--verify",
+        help="Exit with error code if archive differs from manifest, or with --par2, "
+        "if redundancy files are missing",
     ),
     apply: bool = typer.Option(
         False,
@@ -143,8 +146,22 @@ def scan(
             " (kept in manifest)"
         )
     sha_changed = _render_manifest_sha_status(archive)
-    if verify and (changes or par2_changes or sha_changed):
-        sys.exit(1)
+    if verify:
+        differs = bool(changes or par2_changes or sha_changed)
+        if missing_par2:
+            # applying would also accept any differences, which may be corruption
+            advice = (
+                "resolve the differences above first"
+                if differs
+                else "create it using: filesentinel scan --apply --par2"
+                + (" (with the same paths)" if paths else "")
+            )
+            console.print(
+                f"[red]verification failed[/red]: {len(missing_par2)} file(s) have no "
+                f"par2 redundancy; {advice}"
+            )
+        if differs or missing_par2:
+            sys.exit(1)
     if apply and (changes or par2_changes or missing_par2):
         if not yes:
             typer.confirm("Proceed with update?", abort=True)
