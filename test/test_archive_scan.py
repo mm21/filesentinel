@@ -2,7 +2,9 @@ import os
 import time
 from pathlib import Path
 
-from filesentinel import Archive
+import pytest
+
+from filesentinel import Archive, Par2Change
 
 from .conftest import needs_par2
 
@@ -151,3 +153,140 @@ def test_fast_mode_uses_size_mtime(archive_root: Path):
     # full mode rehashes -> sees content unchanged
     full_changes = a2.scan(fast=False)
     assert full_changes == []
+
+
+@needs_par2
+def test_apply_par2_shares_set_between_identical_files(archive_root: Path):
+    content = (archive_root / "a.txt").read_bytes()
+    (archive_root / "copy1.txt").write_bytes(content)
+
+    # two identical files added at once
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert len(a.manifest.entries) == 4
+    assert len(a.manifest.par2_sets) == 3
+
+    # another one added once the set exists
+    (archive_root / "copy2.txt").write_bytes(content)
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert len(a.manifest.par2_sets) == 3
+    assert Archive(archive_root).verify() is True
+
+    # the set is kept until the last file using it is gone
+    digest = a.manifest.entries["a.txt"].digest
+    (archive_root / "a.txt").unlink()
+    (archive_root / "copy1.txt").unlink()
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert a.manifest.map_digest(digest).exists()
+
+    (archive_root / "copy2.txt").unlink()
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    assert not a.manifest.map_digest(digest).exists()
+    assert digest not in Archive(archive_root).manifest.par2_sets
+
+
+def test_paths_and_config_from_custom_locations(archive_root: Path, tmp_path: Path):
+    config_path = tmp_path / "custom.yaml"
+    config_path.write_text("recovery_pct: 25\nignore_globs: ['sub/*']\n")
+    manifest_path = tmp_path / "manifest"
+
+    a = Archive(archive_root, manifest_path=manifest_path, config_path=config_path)
+    assert a.manifest_path == manifest_path.resolve()
+    assert a.config.recovery_pct == 25
+
+    # ignored files aren't reported, and nothing is written to the archive
+    changes = a.scan()
+    assert [c.new.rel_path.as_posix() for c in changes if c.new] == ["a.txt", "b.txt"]
+    a.apply(changes)
+    assert (manifest_path / "manifest.yaml").exists()
+    assert not (archive_root / ".filesentinel").exists()
+
+
+def test_fast_mode_skips_matching_files(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan())
+
+    # corruption which preserves size and mtime is only found by a full scan
+    target = archive_root / "a.txt"
+    stat = target.stat()
+    target.write_bytes(b"ALPHA\n")
+    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    a = Archive(archive_root)
+    assert a.scan(fast=True) == []
+    assert _types(a.scan()) == ["edit"]
+
+
+@needs_par2
+def test_apply_par2_keeps_set_of_moved_file(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    par2_sets = dict(a.manifest.par2_sets)
+
+    (archive_root / "a.txt").rename(archive_root / "renamed.txt")
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+
+    a = Archive(archive_root)
+    assert "a.txt" not in a.manifest.entries
+    assert "renamed.txt" in a.manifest.entries
+    assert a.manifest.par2_sets == par2_sets
+    assert a.verify() is True
+
+
+@needs_par2
+def test_apply_par2_replaces_set_of_edited_file(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+    old_digest = a.manifest.entries["a.txt"].digest
+
+    (archive_root / "a.txt").write_bytes(b"new content\n")
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+
+    new_digest = a.manifest.entries["a.txt"].digest
+    assert old_digest not in a.manifest.par2_sets
+    assert not a.manifest.map_digest(old_digest).exists()
+    assert new_digest in a.manifest.par2_sets
+    assert Archive(archive_root).verify() is True
+
+
+@needs_par2
+def test_scan_par2_detects_added_par2_file(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan(), par2=True)
+
+    digest = a.manifest.entries["a.txt"].digest
+    (a.manifest.map_digest(digest) / "extra.par2").write_bytes(b"extra")
+
+    changes = Archive(archive_root).scan_par2()
+    assert [(c.change_type, c.content_digest, c.name) for c in changes] == [
+        ("add", digest, "extra.par2")
+    ]
+
+
+def test_apply_par2_requires_manifest_entry(archive: Archive):
+    archive.apply(archive.scan())
+    change = Par2Change("delete", content_digest="0" * 64, name="redundancy.par2")
+    with pytest.raises(RuntimeError, match="no manifest entry"):
+        archive.apply_par2([change])
+
+
+def test_apply_par2_requires_intact_source(archive_root: Path, archive: Archive):
+    archive.apply(archive.scan())
+    digest = archive.manifest.entries["a.txt"].digest
+    change = Par2Change("delete", content_digest=digest, name="redundancy.par2")
+
+    (archive_root / "a.txt").write_bytes(b"corrupted\n")
+    with pytest.raises(RuntimeError, match="run `repair` first"):
+        archive.apply_par2([change])
+
+    (archive_root / "a.txt").unlink()
+    with pytest.raises(RuntimeError, match="source missing: a.txt"):
+        archive.apply_par2([change])
+
+    # no redundancy data was created from the bad source
+    assert not archive.manifest.map_digest(digest).exists()

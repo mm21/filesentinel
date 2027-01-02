@@ -1,9 +1,12 @@
+import runpy
+import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from filesentinel import Archive
-from filesentinel.cli import app
+from filesentinel.cli import _format_size, app
 
 from .conftest import needs_par2
 
@@ -180,3 +183,134 @@ def test_apply_refreshes_sidecar_after_change(archive_root: Path):
     assert new_sha is not None
     assert new_sha != old_sha
     assert new_sha == a.manifest.compute_index_sha()
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        (0, "0 B"),
+        (1023, "1023 B"),
+        (1536, "1.5 KiB"),
+        (1024**4, "1.0 TiB"),
+        (3 * 1024**5, "3.0 PiB"),
+    ],
+)
+def test_format_size(size: int, expected: str):
+    assert _format_size(size) == expected
+
+
+def test_list_filters_entries(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+
+    r = runner.invoke(app, ["list", root])
+    assert r.exit_code == 0, r.output
+    assert all(name in r.output for name in ["a.txt", "b.txt", "sub/c.txt"])
+    assert "516 B" in r.output  # total
+
+    r = runner.invoke(app, ["list", root, "--depth", "0"])
+    assert "a.txt" in r.output
+    assert "sub/c.txt" not in r.output
+
+    r = runner.invoke(app, ["list", root, "sub/*"])
+    assert "a.txt" not in r.output
+    assert "sub/c.txt" in r.output
+
+
+def test_scan_filters_changes(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+    (archive_root / "a.txt").unlink()
+    (archive_root / "sub" / "c.txt").unlink()
+    (archive_root / "new.txt").write_bytes(b"new\n")
+
+    # only the selected changes are shown and applied
+    r = runner.invoke(app, ["scan", root, "a.*", "new.*", "--apply", "-y"])
+    assert r.exit_code == 0, r.output
+    assert "2 pending change(s)" in r.output
+    assert "sub/c.txt" not in r.output
+    assert sorted(Archive(archive_root).manifest.entries) == [
+        "b.txt",
+        "new.txt",
+        "sub/c.txt",
+    ]
+
+
+def test_scan_shows_deletes_and_moves(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+    (archive_root / "a.txt").unlink()
+    (archive_root / "b.txt").rename(archive_root / "z.txt")
+
+    r = runner.invoke(app, ["scan", root])
+    assert r.exit_code == 0, r.output
+    assert "b.txt -> z.txt" in r.output
+    assert "add: 0  edit: 0  delete: 1  move: 1" in r.output
+
+
+def test_scan_apply_asks_for_confirmation(archive_root: Path):
+    root = str(archive_root)
+    index_path = archive_root / ".filesentinel" / "manifest.yaml"
+
+    r = runner.invoke(app, ["scan", root, "--apply"], input="n\n")
+    assert r.exit_code == 1
+    assert not index_path.exists()
+
+    r = runner.invoke(app, ["scan", root, "--apply"], input="y\n")
+    assert r.exit_code == 0, r.output
+    assert index_path.exists()
+
+
+@needs_par2
+def test_scan_apply_rebuilds_damaged_par2(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "--par2", "-y"])
+    m = Archive(archive_root).manifest
+    par2_dir = m.map_digest(m.entries["a.txt"].digest)
+    (par2_dir / "redundancy.par2").write_bytes(b"corrupted")
+    (par2_dir / "extra.par2").write_bytes(b"extra")
+
+    r = runner.invoke(app, ["scan", root, "--apply", "--par2", "-y"])
+    assert r.exit_code == 0, r.output
+    assert "par2-edit" in r.output
+    assert "par2-add" in r.output
+    assert Archive(archive_root).verify() is True
+
+
+def test_scan_reports_missing_manifest(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+    Archive(archive_root).manifest.index_path.unlink()
+
+    r = runner.invoke(app, ["scan", root, "--verify"])
+    assert r.exit_code == 1
+    assert "manifest.yaml: missing" in r.output
+
+
+def test_repair_reports_unrepairable_and_extraneous(
+    archive_root: Path, caplog: pytest.LogCaptureFixture
+):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+
+    r = runner.invoke(app, ["repair", root])
+    assert r.exit_code == 0, r.output
+    assert "archive matches manifest" in r.output
+
+    (archive_root / "a.txt").unlink()
+    (archive_root / "new.txt").write_bytes(b"new\n")
+    r = runner.invoke(app, ["repair", root])
+    assert r.exit_code == 1
+    assert caplog.messages == ["extraneous new.txt", "unrepairable a.txt"]
+
+
+# already imported by this module
+@pytest.mark.filterwarnings("ignore:'filesentinel.cli' found in sys.modules")
+def test_run_as_module(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setattr(sys, "argv", ["filesentinel", "--help"])
+    with pytest.raises(SystemExit) as e:
+        runpy.run_module("filesentinel.cli", run_name="__main__")
+    assert e.value.code == 0
+    assert "filesentinel [OPTIONS] COMMAND" in capsys.readouterr().out
