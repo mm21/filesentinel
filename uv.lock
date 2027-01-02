@@ -451,11 +451,6 @@ dependencies = [
     { name = "typer" },
 ]
 
-[package.optional-dependencies]
-toml = [
-    { name = "tomlkit" },
-]
-
 [package.dev-dependencies]
 dev = [
     { name = "pyprojkit", extra = ["all"] },
@@ -467,10 +462,8 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.3" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rich", specifier = ">=13.0" },
-    { name = "tomlkit", marker = "extra == 'toml'", specifier = ">=0.13.3,<0.16" },
     { name = "typer", specifier = ">=0.12" },
 ]
-provides-extras = ["toml"]
 
 [package.metadata.requires-dev]
 dev = [
