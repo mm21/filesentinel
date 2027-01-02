@@ -34,6 +34,7 @@ version = "0.1.1"
 filesentinel = "filesentinel.cli:app"
 
 [project.urls]
+Documentation = "https://mm21.github.io/filesentinel/"  # pyprojkit-managed
 homepage = "https://github.com/mm21/filesentinel"
 
 [dependency-groups]

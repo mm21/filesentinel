@@ -10,7 +10,12 @@ Integrity monitoring and repair toolkit for long-term file archives
 [![Coverage](./badges/cov.svg?dummy=8484744)]()
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Preflight](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-preflight.yml/badge.svg?branch=main)](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-preflight.yml)
-[![Release](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-release.yml/badge.svg)](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-release.yml) <!-- pyprojkit-badges-end -->
+[![Release](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-release.yml/badge.svg)](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-release.yml)
+[![Docs](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-docs.yml/badge.svg)](https://github.com/mm21/filesentinel/actions/workflows/pyprojkit-docs.yml) <!-- pyprojkit-badges-end -->
+
+<!-- pyprojkit-documentation-start -->
+View the full documentation here: <https://mm21.github.io/filesentinel/>
+<!-- pyprojkit-documentation-end -->
 
 <!-- pyprojkit-toc-start -->
 - [Motivation](#motivation)
@@ -31,12 +36,15 @@ Integrity monitoring and repair toolkit for long-term file archives
 
 ## Motivation
 
+<!-- pyprojkit-include-start file="doc/_motivation.md" -->
 Files sitting on disk for years quietly rot: a bit flips, a drive develops a bad sector, a sync tool truncates a file. Nothing reports an error &mdash; the file is simply no longer what you put there. Backups don't necessarily help, since a corrupted file gets faithfully backed up right over the good copy once the corruption goes unnoticed long enough.
 
 FileSentinel treats an archive folder as content to be watched rather than merely stored. It records a SHA-256 manifest of every file and tells you exactly what changed since the last time you looked. If you opt into redundancy, it stores [par2](https://github.com/Parchive/par2cmdline) recovery data alongside the manifest so corrupted files can be repaired in place, without restoring from a backup.
 
 Intentional changes are just as important as unintentional ones: adding, deleting, and renaming files are all reported, and renames are detected as `move` operations by digest rather than showing up as an unrelated delete/add pair.
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/getting-started.md" level=2 -->
 ## Getting started
 
 First, install from PyPI:
@@ -68,7 +76,9 @@ And if a file has been corrupted, restore it from redundancy data:
 ```bash
 filesentinel repair /path/to/archive
 ```
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/concepts.md" level=2 -->
 ## Concepts
 
 ### Archive layout
@@ -108,7 +118,9 @@ A scan compares the files on disk against the manifest and reports:
 | `edit`   | Same path, different content: possible corruption       |
 
 If a file is marked with `edit`, it means the content no longer matches what was recorded. If you did not change the file yourself, this is exactly the case `repair` addresses.
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/cli.md" level=2 -->
 ## CLI
 
 Global options apply to all commands and come before the command name:
@@ -168,7 +180,9 @@ Rip a disk to an `.iso` inside the archive and add it to the manifest, using `dd
 ```bash
 filesentinel rip /path/to/archive /dev/sr0 discs/backup-2015.iso --parents
 ```
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/redundancy-data.md" level=2 -->
 ## Redundancy data
 
 Par2 redundancy is optional and off by default, since generating it costs time and disk space proportional to the archive. Without it, FileSentinel still detects corruption &mdash; it just can't undo it.
@@ -176,13 +190,17 @@ Par2 redundancy is optional and off by default, since generating it costs time a
 The recovery target defaults to 10% of file size, meaning roughly that fraction of a file can be damaged and still recovered. Raise it for irreplaceable data or media you don't trust; lower it if space is tight.
 
 Because the par2 files are themselves subject to the same rot they protect against, their digests are recorded in the manifest too. `scan --par2` verifies them, and `scan --par2 --apply` rebuilds any set that has drifted &mdash; from the current archive file, after confirming that file still matches its recorded digest. If it doesn't, the rebuild is refused: the user data is suspect and should go through `repair` first.
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/manifest-integrity.md" level=2 -->
 ## Manifest integrity
 
 The manifest is the reference against which everything else is judged, so it gets a sidecar of its own: `manifest.yaml.sha256`, written whenever changes are applied. Every scan reports whether the manifest still matches its sidecar.
 
 An unexpected mismatch means the manifest itself was modified or damaged, and its verdict about your files can't be trusted &mdash; worth noticing before concluding that a hundred files were edited.
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/configuration.md" level=2 -->
 ## Configuration
 
 Optional `config.yaml`, living in the manifest folder by default:
@@ -196,12 +214,13 @@ ignore_globs:
   - "**/*.tmp"
   - "cache/**"
 ```
+<!-- pyprojkit-include-end -->
 
+<!-- pyprojkit-include-start file="doc/guide/python-api.md" level=2 -->
 ## Python API
 
 The CLI is a thin layer over the `Archive` class, which is usable directly:
 
-<!-- pyprojkit-example-start test="test/test_examples.py::test_python_api" show="code" -->
 ```python
 from pathlib import Path
 
@@ -230,16 +249,14 @@ report = archive.repair(archive.scan())
 assert report.ok
 print("repaired:", report.repaired)
 ```
-<!-- pyprojkit-example-end -->
 
 Output:
 
-<!-- pyprojkit-example-start test="test/test_examples.py::test_python_api" show="stdout" -->
 ```text
 add docs/report.pdf
 add photo.jpg
 repaired: ['photo.jpg']
 ```
-<!-- pyprojkit-example-end -->
 
 `Archive.verify()` is a convenience for the common case: it returns `True` only if a full scan of both files and par2 data comes back clean.
+<!-- pyprojkit-include-end -->
