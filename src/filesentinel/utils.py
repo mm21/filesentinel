@@ -66,6 +66,7 @@ def par2_create(
         f"-r{recovery_pct}",
         f"-a{base}",
         f"-B{src.parent}",
+        "--",
         src.name,
     ]
     _logger.debug("par2 create: %s", cmd)
