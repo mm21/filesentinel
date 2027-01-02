@@ -1,3 +1,4 @@
+import os
 import runpy
 import sys
 from pathlib import Path
@@ -336,4 +337,79 @@ def test_scan_apply_ignores_obsolete_damaged_par2(archive_root: Path):
     )
     assert not any(a.manifest.map_digest(d).exists() for d in old_digests)
     assert a.verify() is True
+    assert a.manifest.read_index_sha() == a.manifest.compute_index_sha()
+
+
+@needs_par2
+def test_scan_par2_creates_missing_redundancy(archive_root: Path):
+    root = str(archive_root)
+    (archive_root / "copy.txt").write_bytes(b"alpha\n")
+    (archive_root / "empty.txt").touch()
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+
+    # without --apply, only show what would be created
+    r = runner.invoke(app, ["scan", root, "--par2"])
+    assert r.exit_code == 0, r.output
+    assert "4 file(s) without par2 redundancy" in r.output
+    assert "sub/c.txt" in r.output
+    assert "empty.txt" not in r.output
+    assert not Archive(archive_root).manifest.tree_root.exists()
+
+    # not a difference from the manifest
+    r = runner.invoke(app, ["scan", root, "--par2", "--verify"])
+    assert r.exit_code == 0, r.output
+
+    r = runner.invoke(app, ["scan", root, "--par2", "--apply", "-y"])
+    assert r.exit_code == 0, r.output
+    assert "par2 redundancy created for 4 file(s)" in r.output
+    a = Archive(archive_root)
+    assert len(a.manifest.par2_sets) == 3
+    assert a.verify() is True
+    assert a.manifest.read_index_sha() == a.manifest.compute_index_sha()
+
+    r = runner.invoke(app, ["scan", root, "--par2"])
+    assert "without par2 redundancy" not in r.output
+
+    # the new redundancy data works
+    (archive_root / "sub" / "c.txt").write_bytes(b"gamma" * 99 + b"gamme")
+    r = runner.invoke(app, ["repair", root])
+    assert r.exit_code == 0, r.output
+    assert (archive_root / "sub" / "c.txt").read_bytes() == b"gamma" * 100
+
+
+@needs_par2
+def test_scan_par2_creates_no_redundancy_for_unselected_files(archive_root: Path):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+    (archive_root / "a.txt").write_bytes(b"ALPHA\n")
+
+    # a.txt may be corrupted, and sub/c.txt isn't selected
+    r = runner.invoke(app, ["scan", root, "b.txt", "--par2", "--apply", "-y"])
+    assert r.exit_code == 0, r.output
+    m = Archive(archive_root).manifest
+    assert list(m.par2_sets) == [m.entries["b.txt"].digest]
+
+
+@needs_par2
+def test_scan_par2_refuses_redundancy_for_corrupted_file(
+    archive_root: Path, caplog: pytest.LogCaptureFixture
+):
+    root = str(archive_root)
+    runner.invoke(app, ["scan", root, "--apply", "-y"])
+
+    # corruption which --fast doesn't notice
+    target = archive_root / "a.txt"
+    stat = target.stat()
+    target.write_bytes(b"ALPHA\n")
+    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    r = runner.invoke(app, ["scan", root, "--fast", "--par2", "--apply", "-y"])
+    assert r.exit_code == 1
+    assert "par2 redundancy created for 2 file(s)" in r.output
+    assert any("a.txt" in m and "differs" in m for m in caplog.messages)
+
+    a = Archive(archive_root)
+    digest = a.manifest.entries["a.txt"].digest
+    assert digest not in a.manifest.par2_sets
+    assert not a.manifest.map_digest(digest).exists()
     assert a.manifest.read_index_sha() == a.manifest.compute_index_sha()

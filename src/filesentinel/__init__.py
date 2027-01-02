@@ -13,6 +13,7 @@ __submodules__ = [
 # <AUTOGEN_INIT>
 from .archive import (
     RepairReport,
+    Par2CreateReport,
     Archive,
 )
 from .config import (
@@ -35,6 +36,7 @@ from .manifest import (
 
 __all__ = [
     "RepairReport",
+    "Par2CreateReport",
     "Archive",
     "ConfigModel",
     "File",

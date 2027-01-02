@@ -23,7 +23,7 @@ from rich.progress import (
 
 from .config import ConfigModel
 from .file import File
-from .manifest import Manifest, Par2Change, Par2FileModel, PendingChange
+from .manifest import FileModel, Manifest, Par2Change, Par2FileModel, PendingChange
 from .utils import (
     console,
     iter_par2_files,
@@ -35,6 +35,7 @@ from .utils import (
 
 __all__ = [
     "RepairReport",
+    "Par2CreateReport",
     "Archive",
 ]
 
@@ -70,6 +71,23 @@ class RepairReport:
     @property
     def ok(self) -> bool:
         return not self.unrepairable
+
+
+@dataclass
+class Par2CreateReport:
+    """
+    Outcome of creating missing par2 redundancy data.
+    """
+
+    created: list[str] = field(default_factory=list)
+    """
+    Paths which now have redundancy data.
+    """
+
+    skipped: list[str] = field(default_factory=list)
+    """
+    Paths whose file is missing or doesn't match the manifest, e.g. due to corruption.
+    """
 
 
 class Archive:
@@ -243,17 +261,7 @@ class Archive:
         total_bytes = sum(f.size for f in par2_creates)
         max_len = max((len(f.rel_path.as_posix()) for f in par2_creates), default=0)
 
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            DownloadColumn(),
-            TimeElapsedColumn(),
-            TransferSpeedColumn(),
-            console=console,
-            transient=True,
-            disable=not par2_creates,
-        ) as progress:
+        with _create_progress(disable=not par2_creates) as progress:
             task = progress.add_task("par2 create", total=total_bytes)
             for ch in changes:
                 match ch.change_type:
@@ -383,6 +391,64 @@ class Archive:
             self.__record_par2_set(digest)
         self.__manifest.save()
 
+    def scan_missing_par2(self, changes: Sequence[PendingChange]) -> list[FileModel]:
+        """
+        Return files in the manifest without any par2 redundancy data, as they'd be once
+        `changes` (from `scan`) are applied.
+
+        Leaves out files which were edited, as they may be corrupted, and empty files,
+        as there's nothing to protect.
+        """
+        changed = {ch.old.path for ch in changes if ch.old is not None}
+        files = [
+            fm for path, fm in self.__manifest.entries.items() if path not in changed
+        ]
+        files += [
+            ch.new.to_model()
+            for ch in changes
+            if ch.change_type == "move" and ch.new is not None
+        ]
+        return sorted(
+            (
+                fm
+                for fm in files
+                if fm.size
+                and not self.__manifest.par2_sets.get(fm.digest)
+                and not self.__has_par2_files(fm.digest)
+            ),
+            key=lambda fm: fm.path,
+        )
+
+    def create_missing_par2(self, files: Sequence[FileModel]) -> Par2CreateReport:
+        """
+        Create par2 redundancy data for `files` (from `scan_missing_par2`).
+
+        Each file is hashed first, and skipped unless it matches its recorded digest, so
+        that corrupted content is never protected as though it were good.
+        """
+        report = Par2CreateReport()
+        with _create_progress(disable=not files) as progress:
+            task = progress.add_task("par2 create", total=sum(fm.size for fm in files))
+            for fm in files:
+                progress.update(task, description=f"par2 create {fm.path}")
+                src = self.__root / fm.path
+                # identical files share a par2 set, so it may exist by now
+                if self.__has_par2_files(fm.digest):
+                    report.created.append(fm.path)
+                elif src.is_file() and sha256_file(src) == fm.digest:
+                    par2_create(
+                        src,
+                        self.__manifest.map_digest(fm.digest),
+                        recovery_pct=self.__config.recovery_pct,
+                    )
+                    self.__record_par2_set(fm.digest)
+                    report.created.append(fm.path)
+                else:
+                    report.skipped.append(fm.path)
+                progress.advance(task, fm.size)
+        self.__manifest.save()
+        return report
+
     def rip_disk(
         self,
         src_disk: Path,
@@ -461,12 +527,8 @@ class Archive:
         return changes
 
 
-def _hash_files(files: dict[str, File]) -> None:
-    """
-    Load digests for `files` with a progress spinner.
-    """
-    total_bytes = sum(f.size for f in files.values())
-    with Progress(
+def _create_progress(*, disable: bool) -> Progress:
+    return Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
         BarColumn(),
@@ -475,8 +537,16 @@ def _hash_files(files: dict[str, File]) -> None:
         TransferSpeedColumn(),
         console=console,
         transient=True,
-        disable=not files,
-    ) as progress:
+        disable=disable,
+    )
+
+
+def _hash_files(files: dict[str, File]) -> None:
+    """
+    Load digests for `files` with a progress spinner.
+    """
+    total_bytes = sum(f.size for f in files.values())
+    with _create_progress(disable=not files) as progress:
         max_len = max((len(f.rel_path.as_posix()) for f in files.values()), default=0)
         task = progress.add_task("hashing", total=total_bytes)
         for file in files.values():

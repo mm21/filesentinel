@@ -15,7 +15,7 @@ from rich.logging import RichHandler
 from rich.table import Table
 
 from .archive import Archive
-from .manifest import Par2Change, PendingChange
+from .manifest import FileModel, Par2Change, PendingChange
 from .utils import console
 
 __all__ = [
@@ -129,23 +129,38 @@ def scan(
     archive = _get_archive(ctx, root)
     changes = archive.scan(fast=fast)
     par2_changes = archive.scan_par2() if par2 else []
+    missing_par2 = archive.scan_missing_par2(changes) if par2 else []
     if paths:
         changes = [c for c in changes if _filter_paths(_change_path(c), paths)]
+        missing_par2 = [fm for fm in missing_par2 if _filter_paths(fm.path, paths)]
     _render_changes(changes)
     if par2:
         _render_par2_changes(par2_changes)
+        _render_missing_par2(missing_par2)
     sha_changed = _render_manifest_sha_status(archive)
     if verify and (changes or par2_changes or sha_changed):
         sys.exit(1)
-    if apply and (changes or par2_changes):
+    if apply and (changes or par2_changes or missing_par2):
         if not yes:
             typer.confirm("Proceed with update?", abort=True)
         if changes:
             archive.apply(changes, par2=par2)
         if par2_changes:
             archive.apply_par2(par2_changes)
+        report = archive.create_missing_par2(missing_par2)
         archive.manifest.update_index_sha()
+        if report.created:
+            console.print(
+                "[green]par2 redundancy created[/green] "
+                f"for {len(report.created)} file(s)"
+            )
+        for p in report.skipped:
+            _logger.error(
+                "no par2 redundancy created, file differs from manifest: %s", p
+            )
         console.print("[green]manifest updated[/green]")
+        if report.skipped:
+            sys.exit(1)
 
 
 @app.command(help="Repair corrupted (edited) files using par2 redundancy data")
@@ -244,6 +259,21 @@ def _render_par2_changes(changes: list[Par2Change]) -> None:
                     ch.name,
                     f"{ch.old.digest[:12]} -> {ch.new.digest[:12]}",
                 )
+    console.print(table)
+
+
+def _render_missing_par2(files: list[FileModel]) -> None:
+    if not files:
+        return
+    console.print(
+        f"[yellow]{len(files)} file(s) without par2 redundancy[/yellow] "
+        "(created with --apply)"
+    )
+    table = Table()
+    table.add_column("path")
+    table.add_column("size", justify="right")
+    for fm in files:
+        table.add_row(fm.path, _format_size(fm.size))
     console.print(table)
 
 

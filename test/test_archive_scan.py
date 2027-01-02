@@ -302,3 +302,24 @@ def test_apply_par2_skips_empty_files(archive_root: Path):
     assert a.manifest.entries["empty.txt"].digest not in a.manifest.par2_sets
     assert len(a.manifest.par2_sets) == 3
     assert a.verify() is True
+
+
+@needs_par2
+def test_missing_par2_of_moved_and_deleted_files(archive_root: Path):
+    a = Archive(archive_root)
+    a.apply(a.scan())
+    (archive_root / "a.txt").rename(archive_root / "moved.txt")
+    (archive_root / "b.txt").unlink()
+
+    a = Archive(archive_root)
+    changes = a.scan()
+    missing = a.scan_missing_par2(changes)
+    assert [fm.path for fm in missing] == ["moved.txt", "sub/c.txt"]
+
+    # files which vanish after the scan are skipped
+    (archive_root / "sub" / "c.txt").unlink()
+    a.apply(changes, par2=True)
+    report = a.create_missing_par2(missing)
+    assert report.created == ["moved.txt"]
+    assert report.skipped == ["sub/c.txt"]
+    assert list(a.manifest.par2_sets) == [a.manifest.entries["moved.txt"].digest]
