@@ -96,7 +96,7 @@ class Archive:
 
     Consists of:
 
-    - Root folder of archive files (a folder named `.filesentinel` is ignored).
+    - Root folder of archive files (the manifest folder is ignored).
     - Manifest folder, which holds `manifest.yaml` and the digest-keyed
       `tree/` of par2 redundancy data. May be placed outside the archive root.
     - Optional `config.yaml` (default location: inside the manifest folder).
@@ -107,6 +107,7 @@ class Archive:
     __config_path: Path
     __config: ConfigModel
     __manifest: Manifest
+    __skipped_dirs: set[Path]
 
     def __init__(
         self,
@@ -129,6 +130,14 @@ class Archive:
         self.__manifest = Manifest(self.__manifest_path)
         self.__manifest.load()
 
+        # folders not to scan, if the manifest folder is inside of the root
+        self.__skipped_dirs = set()
+        if self.__root in self.__manifest_path.parents:
+            self.__skipped_dirs = {
+                self.__manifest_path,
+                self.__root / DEFAULT_MANIFEST_DIRNAME,
+            }
+
     @property
     def root(self) -> Path:
         return self.__root
@@ -145,17 +154,27 @@ class Archive:
     def manifest_path(self) -> Path:
         return self.__manifest_path
 
+    @property
+    def skipped_entries(self) -> list[str]:
+        """
+        Paths in the manifest which aren't scanned, as they're in the manifest folder.
+
+        Earlier versions only skipped the folder if it had the default name. The entries
+        and their redundancy data are kept, as they may be for the user's own files.
+        """
+        return [p for p in self.__manifest.entries if self.__is_skipped(p)]
+
     def walk(self) -> Iterator[Path]:
         """
         Yield absolute paths of files under root, skipping the manifest folder and any
         matching configured ignore globs.
         """
-        manifest_inside_root = self.__manifest_path.is_relative_to(self.__root)
         for dirpath, dirnames, filenames in self.__root.walk():
             dirnames.sort()
             filenames.sort()
-            if manifest_inside_root and dirpath == self.__root:
-                dirnames[:] = [d for d in dirnames if d != DEFAULT_MANIFEST_DIRNAME]
+            dirnames[:] = [
+                d for d in dirnames if dirpath / d not in self.__skipped_dirs
+            ]
             for name in filenames:
                 full = dirpath / name
                 rel = full.relative_to(self.__root).as_posix()
@@ -184,7 +203,7 @@ class Archive:
                 on_disk[file.rel_path.as_posix()] = file
         on_disk = {p: on_disk[p] for p in sorted(on_disk)}
 
-        entries = self.__manifest.entries
+        entries = self.__get_scanned_entries()
 
         # first pass to load digests since it may be slow
         if fast:
@@ -348,7 +367,7 @@ class Archive:
         """
         changes: list[Par2Change] = []
         seen: set[str] = set()
-        for fm in self.__manifest.entries.values():
+        for fm in self.__get_scanned_entries().values():
             if fm.digest in seen:
                 continue
             seen.add(fm.digest)
@@ -366,7 +385,9 @@ class Archive:
         data is suspect and should go through `repair` first).
         """
         affected: set[str] = {ch.content_digest for ch in changes}
-        digest_to_path = {fm.digest: fm.path for fm in self.__manifest.entries.values()}
+        digest_to_path = {
+            fm.digest: fm.path for fm in self.__get_scanned_entries().values()
+        }
         for digest in sorted(affected):
             rel = digest_to_path.get(digest)
             if rel is None:
@@ -401,7 +422,9 @@ class Archive:
         """
         changed = {ch.old.path for ch in changes if ch.old is not None}
         files = [
-            fm for path, fm in self.__manifest.entries.items() if path not in changed
+            fm
+            for path, fm in self.__get_scanned_entries().items()
+            if path not in changed
         ]
         files += [
             ch.new.to_model()
@@ -473,6 +496,16 @@ class Archive:
         f = File(target, self)
         self.apply([PendingChange("add", new=f)], par2=par2)
         return f
+
+    def __is_skipped(self, rel_path: str) -> bool:
+        return any(d in self.__skipped_dirs for d in (self.__root / rel_path).parents)
+
+    def __get_scanned_entries(self) -> dict[str, FileModel]:
+        return {
+            p: fm
+            for p, fm in self.__manifest.entries.items()
+            if not self.__is_skipped(p)
+        }
 
     def __has_par2_files(self, content_digest: str) -> bool:
         """

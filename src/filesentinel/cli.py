@@ -137,6 +137,11 @@ def scan(
     if par2:
         _render_par2_changes(par2_changes)
         _render_missing_par2(missing_par2)
+    if skipped := archive.skipped_entries:
+        console.print(
+            f"[yellow]{len(skipped)} file(s) in the manifest folder aren't scanned[/yellow]"
+            " (kept in manifest)"
+        )
     sha_changed = _render_manifest_sha_status(archive)
     if verify and (changes or par2_changes or sha_changed):
         sys.exit(1)

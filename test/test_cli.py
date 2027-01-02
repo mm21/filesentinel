@@ -413,3 +413,16 @@ def test_scan_par2_refuses_redundancy_for_corrupted_file(
     assert digest not in a.manifest.par2_sets
     assert not a.manifest.map_digest(digest).exists()
     assert a.manifest.read_index_sha() == a.manifest.compute_index_sha()
+
+
+def test_scan_mentions_entries_in_manifest_folder(archive_root: Path):
+    root = str(archive_root)
+    manifest = str(archive_root / "sub")
+    (archive_root / "sub" / "manifest.yaml").write_text(
+        "files:\n- {path: sub/c.txt, digest: abcd, size: 1, mtime: 1}\n"
+    )
+    r = runner.invoke(app, ["-m", manifest, "scan", root, "--apply", "-y"])
+    assert r.exit_code == 0, r.output
+    assert "1 file(s) in the manifest folder aren't scanned" in r.output
+    entries = Archive(archive_root, archive_root / "sub").manifest.entries
+    assert sorted(entries) == ["a.txt", "b.txt", "sub/c.txt"]

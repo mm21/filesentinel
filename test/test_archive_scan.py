@@ -1,4 +1,5 @@
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -323,3 +324,51 @@ def test_missing_par2_of_moved_and_deleted_files(archive_root: Path):
     assert report.created == ["moved.txt"]
     assert report.skipped == ["sub/c.txt"]
     assert list(a.manifest.par2_sets) == [a.manifest.entries["moved.txt"].digest]
+
+
+def test_scan_skips_custom_manifest_folder(archive_root: Path):
+    manifest_path = archive_root / "sub" / "meta"
+    a = Archive(archive_root, manifest_path)
+    a.apply(a.scan())
+    # only the manifest folder itself is skipped, not others of the same name
+    (archive_root / "meta").mkdir()
+    (archive_root / "meta" / "d.txt").write_bytes(b"delta\n")
+
+    a = Archive(archive_root, manifest_path)
+    assert [c.new.rel_path.as_posix() for c in a.scan() if c.new] == ["meta/d.txt"]
+    assert a.skipped_entries == []
+
+
+@needs_par2
+def test_entries_in_manifest_folder_are_kept(archive_root: Path):
+    # create a manifest listing files which are now in its own folder, as done by
+    # earlier versions, including the user's own
+    manifest_path = archive_root / "meta"
+    manifest_path.mkdir()
+    (manifest_path / "user.txt").write_bytes(b"user file\n")
+    outside = archive_root.parent / "outside"
+    a = Archive(archive_root, outside)
+    a.apply(a.scan(), par2=True)
+    user_digest = a.manifest.entries["meta/user.txt"].digest
+    shutil.copytree(outside, manifest_path, dirs_exist_ok=True)
+
+    # not reported as deleted, even if the redundancy data is damaged
+    a = Archive(archive_root, manifest_path)
+    (a.manifest.map_digest(user_digest) / "extra.par2").write_bytes(b"extra")
+    assert a.skipped_entries == ["meta/user.txt"]
+    assert a.scan() == []
+    assert a.verify() is True
+    assert a.scan_missing_par2([]) == []
+
+    # applying other changes keeps the entry, redundancy data and file
+    (archive_root / "a.txt").unlink()
+    a.apply(a.scan(), par2=True)
+    a = Archive(archive_root, manifest_path)
+    assert sorted(a.manifest.entries) == ["b.txt", "meta/user.txt", "sub/c.txt"]
+    assert user_digest in a.manifest.par2_sets
+    assert a.manifest.map_digest(user_digest).exists()
+    assert (manifest_path / "user.txt").read_bytes() == b"user file\n"
+
+    # a new file with the same content doesn't take the entry's place
+    (archive_root / "copy.txt").write_bytes(b"user file\n")
+    assert _types(a.scan()) == ["add"]
