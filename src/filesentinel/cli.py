@@ -8,7 +8,6 @@ import logging
 import sys
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Optional
 
 import rich.traceback
 import typer
@@ -61,10 +60,10 @@ ROOT_ARG = typer.Argument(
 @app.callback()
 def main(
     ctx: typer.Context,
-    manifest: Optional[Path] = typer.Option(
+    manifest: Path | None = typer.Option(
         None, "--manifest", "-m", help="Path to manifest folder"
     ),
-    config: Optional[Path] = typer.Option(
+    config: Path | None = typer.Option(
         None, "--config", "-c", help="Path to config YAML file"
     ),
 ):
@@ -78,7 +77,7 @@ def main(
 def list_cmd(
     ctx: typer.Context,
     root: Path = ROOT_ARG,
-    depth: Optional[int] = typer.Option(None, "--depth", "-d"),
+    depth: int | None = typer.Option(None, "--depth", "-d"),
     paths: list[str] = typer.Argument(None),
 ):
     archive = _get_archive(ctx, root)
@@ -272,8 +271,7 @@ def _render_manifest_sha_status(archive: Archive) -> bool:
         console.print(f"[green]manifest.yaml: unchanged[/green] ({current[:12]})")
         return False
     console.print(
-        f"[magenta]manifest.yaml: changed[/magenta] "
-        f"({recorded[:12]} -> {current[:12]})"
+        f"[magenta]manifest.yaml: changed[/magenta] ({recorded[:12]} -> {current[:12]})"
     )
     return True
 

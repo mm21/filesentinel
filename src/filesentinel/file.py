@@ -88,7 +88,7 @@ class File:
         if self.__digest is None:
             self.__digest = sha256_file(self.__path)
 
-    def to_model(self) -> "FileModel":
+    def to_model(self) -> FileModel:
         from .manifest import FileModel
 
         return FileModel(

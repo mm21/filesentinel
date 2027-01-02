@@ -5,8 +5,19 @@ import pytest
 
 from filesentinel import Archive
 
+pytest_plugins = ["pyprojkit.pytest"]
+
 PAR2_AVAILABLE = shutil.which("par2") is not None
 needs_par2 = pytest.mark.skipif(not PAR2_AVAILABLE, reason="par2 binary not available")
+
+
+@pytest.fixture(autouse=True)
+def single_threaded_par2(monkeypatch: pytest.MonkeyPatch):
+    """
+    Limit par2 to one thread: its threads busy-wait for each other, which takes minutes
+    rather than milliseconds when test sessions run in parallel.
+    """
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
 
 
 @pytest.fixture
